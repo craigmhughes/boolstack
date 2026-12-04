@@ -1,0 +1,803 @@
+<!doctype html>
+<html lang="en-GB" class="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tutorial Wizard</title>
+<!--
+  Tutorial Wizard: a reusable step-by-step walkthrough. One file. UI is Basecoat (https://basecoatui.com).
+  To make a new guide, write a JSON file (see guide-template.json and AGENT-PROMPT.md) and use Menu > Load guide.
+  Guides and progress are saved in localStorage only, under keys starting "quest-wizard:". Dark theme only.
+  Icons: pixelarticons via the Iconify web component. Font: Space Grotesk (Google Fonts).
+-->
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;700&family=Inter:wght@600&display=swap">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/basecoat-css@1.3.0/dist/basecoat.cdn.min.css">
+<script src="https://cdn.jsdelivr.net/npm/iconify-icon@2.3.0/dist/iconify-icon.min.js" defer></script>
+<script src="https://cdn.jsdelivr.net/npm/basecoat-css@1.3.0/dist/js/basecoat.min.js" defer></script>
+<script src="https://cdn.jsdelivr.net/npm/basecoat-css@1.3.0/dist/js/toast.min.js" defer></script>
+<style>
+  /* Layout only. Basecoat has no page container or spacing utilities in its CDN build. */
+  body { margin: 0; background: var(--background); color: var(--foreground); font-family: var(--font-sans, system-ui, sans-serif); }
+  .wrap { max-width: 52rem; margin: 0 auto; padding: 1rem; }
+  .wrap > * + *, .card > section > * + * { margin-top: 1rem; }
+  .row { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; }
+  .row:has(> .btn) { gap: .75rem; }
+  #hud-extra > * + * { margin-top: 1rem; }
+  .card > footer:not(.reminder) { flex-wrap: wrap; justify-content: flex-end; gap: 1rem; padding-top: .5rem; }
+  .card > section.lockwrap { padding-top: .5rem; }
+  strong.lab + ul.icons { margin-top: .75rem; }
+  .fieldset { gap: .5rem; }
+  .fieldset > legend { width: 100%; }
+  .req { display: grid; gap: .625rem; }
+  /* stepping-stone path: stones sit in a wrapping grid, the SVG snake runs behind them */
+  #path { position: relative; display: grid; grid-template-columns: repeat(var(--cols, 3), minmax(0, 1fr)); gap: .875rem 0; justify-items: center; padding: .5rem 0; }
+  #path > svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; pointer-events: none; }
+  .stone { position: relative; z-index: 1; display: grid; justify-items: center; gap: .25rem; max-width: 100%; }
+  .stone .btn { width: 3.375rem; height: 3.375rem; padding: 0; justify-content: center; }
+  .stone small { max-width: 7rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: center; display: flex; align-items: center; gap: .25rem; background: var(--onyx); padding: 0 .25rem; }
+  .stone small .chk { display: none; }
+  .stone[data-state=done] small .chk { display: inline-block; }
+  #stats { gap: .5rem; }
+  .stat { display: flex; align-items: center; gap: .5rem; }
+  .disc { display: grid; width: 1.6875rem; height: 1.6875rem; }
+  .pix { display: grid; place-items: center; clip-path: polygon(58.33% 0.00%, 58.33% 8.33%, 66.67% 8.33%, 66.67% 16.67%, 75.00% 16.67%, 75.00% 25.00%, 83.33% 25.00%, 83.33% 33.33%, 91.67% 33.33%, 91.67% 41.67%, 100.00% 41.67%, 100.00% 50.00%, 100.00% 50.00%, 100.00% 58.33%, 91.67% 58.33%, 91.67% 66.67%, 83.33% 66.67%, 83.33% 75.00%, 75.00% 75.00%, 75.00% 83.33%, 66.67% 83.33%, 66.67% 91.67%, 58.33% 91.67%, 58.33% 100.00%, 41.67% 100.00%, 41.67% 91.67%, 33.33% 91.67%, 33.33% 83.33%, 25.00% 83.33%, 25.00% 75.00%, 16.67% 75.00%, 16.67% 66.67%, 8.33% 66.67%, 8.33% 58.33%, 0.00% 58.33%, 0.00% 50.00%, 0.00% 50.00%, 0.00% 41.67%, 8.33% 41.67%, 8.33% 33.33%, 16.67% 33.33%, 16.67% 25.00%, 25.00% 25.00%, 25.00% 16.67%, 33.33% 16.67%, 33.33% 8.33%, 41.67% 8.33%, 41.67% 0.00%); }
+  .stat-n { font-size: .984375rem; font-weight: 700; line-height: 1; font-variant-numeric: tabular-nums; }
+  [hidden] { display: none !important; }
+  .quest { display: flex; flex-direction: column; align-items: flex-start; gap: .5rem; }
+  .quest > .row { align-self: stretch; }
+  .stats-group { display: flex; flex-wrap: nowrap; align-items: center; gap: .75rem; margin-left: auto; }
+  .badge.tag { height: 1.6875rem; font-size: .875rem; padding-inline: .625rem; gap: .375rem; }
+  .ic { display: grid; background: inherit; }
+  .ic > iconify-icon { grid-area: 1 / 1; place-self: center; shape-rendering: crispEdges; }
+  .ic > .real { background: inherit; }
+  .dialog section { display: grid; gap: 1.5rem; }
+  .dialog .field { display: grid; gap: .5rem; }
+  .dialog .row { gap: .75rem; }
+  .dialog header p { margin-top: .5rem; }
+  .dialog footer { display: flex; justify-content: flex-end; padding-top: .5rem; }
+  #subtitle-line { color: var(--muted-foreground); }
+  .brand { display: flex; align-items: center; gap: .5rem; font-family: "Inter", system-ui, sans-serif; font-weight: 600; font-size: 1.25rem; letter-spacing: -.01em; }
+  .row.scroll { flex-wrap: nowrap; overflow-x: auto; }
+  .grow { flex: 1; }
+  .lab { display: flex; align-items: center; gap: .5rem; }
+  .lab.top { align-items: flex-start; }
+  ul.icons { list-style: none; padding-inline-start: 0; display: grid; gap: .5rem; }
+  ul.icons li { display: flex; align-items: flex-start; gap: .5rem; }
+  ul.icons li iconify-icon { margin-top: .3rem; }
+  iconify-icon { display: inline-block; vertical-align: middle; flex-shrink: 0; }
+  ul { list-style: disc; padding-inline-start: 1.25rem; margin: 0; }
+  textarea.textarea { min-height: 10rem; }
+  .dialog > div { max-width: 56rem; width: calc(100vw - 2rem); background: transparent; border: 0; box-shadow: none; padding: 0; overflow: visible; max-height: none; }
+  dialog.dialog { max-width: none; background: transparent; border: 0; box-shadow: none; padding: 0; }
+  .dialog:not([open]) { display: none; }
+  #guide-list { max-height: 12rem; overflow-y: auto; overscroll-behavior: contain; padding-right: .25rem; min-width: 0; }
+  #guide-list .btn { max-width: 100%; min-width: 0; overflow: hidden; white-space: nowrap; }
+  #guide-list .btn > span { overflow: hidden; text-overflow: ellipsis; min-width: 0; overflow-wrap: anywhere; }
+  .settings-cards { display: flex; flex-direction: row; flex-wrap: wrap; gap: 1rem; align-items: stretch; }
+  .settings-cards > .card { flex: 1 1 20rem; max-height: calc(100vh - 2rem); overflow-y: auto; min-width: 0; display: flex; flex-direction: column; border: 1px solid var(--hairline); }
+  .settings-cards > .card > section { flex: 1; display: flex; flex-direction: column; gap: 1rem; }
+  .settings-cards > .card > section > * + * { margin-top: 0; }
+  .settings-json .field.grow { flex: 1; display: flex; flex-direction: column; }
+  .settings-json #paste { flex: 1; min-height: 12rem; resize: none; }
+  .settings-cards > .card > footer { display: flex; gap: .75rem; margin-top: auto; padding-top: .5rem; }
+  .settings-cards > .card > footer .btn { min-width: 0; white-space: nowrap; justify-content: center; }
+  .settings-cards > .card > footer #reset { flex: 2 1 0; }
+  .settings-cards > .card > footer #close-menu { flex: 1 1 0; }
+  .taskpos { color: var(--muted-foreground); font-size: .875rem; margin: 0; scroll-margin-top: 1rem; }
+  .taskpos b { color: var(--foreground); }
+</style>
+<style id="tokens">
+/* Theme: Basecoat variables only. Palette: Onyx #101010, Deep Violet #2C0A2F, Lavender Mist #FFF7FF, Spring Green #01FF9D. */
+html.dark {
+  color-scheme: dark;
+  --onyx: #101010; --violet: #2C0A2F; --mist: #FFF7FF; --spring: #01FF9D;
+  --hairline: #2A2A33; /* very dark border for the Menu button and the two main cards, deliberately low contrast by request */
+  --xp: #FFB62E; /* XP amber, outside the palette by request */
+  --background: var(--onyx); --foreground: var(--mist);
+  --card: var(--onyx); --card-foreground: var(--mist);
+  --popover: var(--onyx); --popover-foreground: var(--mist);
+  --primary: var(--spring); --primary-foreground: var(--onyx);
+  --secondary: #0033FF; --secondary-foreground: var(--mist); /* Rank and Level badges, by request */
+  --muted: color-mix(in oklab, var(--onyx) 84%, var(--mist)); --muted-foreground: color-mix(in oklab, var(--mist) 70%, var(--onyx));
+  --accent: color-mix(in oklab, var(--violet) 70%, var(--spring)); --accent-foreground: var(--mist);
+  --destructive: #FF7A93; /* warning coral, outside the palette: warnings need to stand out */
+  --border: color-mix(in oklab, var(--mist) 22%, transparent); --input: color-mix(in oklab, var(--mist) 28%, transparent); --ring: var(--spring);
+  /* one radius for everything: Tailwind rounded-sm, 0.25rem */
+  --radius: .25rem; --radius-sm: .25rem; --radius-md: .25rem; --radius-lg: .25rem; --radius-xl: .25rem; --radius-2xl: .25rem; --radius-4xl: .25rem;
+  --font-sans: "Space Grotesk", system-ui, sans-serif;
+}
+</style>
+<style id="decor">
+/* Midnight glow. Decorative effects only, no Basecoat component is rebuilt. The page backdrop is the only gradient. */
+body { background: radial-gradient(90% 45% at 50% -5%, color-mix(in oklab, var(--spring) 16%, transparent), transparent 70%) no-repeat fixed var(--onyx); }
+.card { border: 1px solid var(--border); }
+.card > header h2, .empty h2, #title { font-size: clamp(1.5rem, 4vw, 2rem); font-weight: 500; letter-spacing: -.03em; }
+.btn:not([data-variant]) { font-weight: 700; box-shadow: 0 0 14px color-mix(in oklab, var(--spring) 18%, transparent); }
+.fieldset .field { padding: .8rem 1rem; border: 1px solid var(--border); border-radius: var(--radius-sm); background: transparent; }
+.fieldset .field:has(input:checked) { border-color: var(--spring); box-shadow: 0 0 0 1px var(--spring), 0 0 10px color-mix(in oklab, var(--spring) 12%, transparent); }
+.toast-content, .code-block pre, .table-container { border-radius: var(--radius-sm); }
+.xp { color: var(--xp); text-shadow: 0 0 8px color-mix(in oklab, var(--xp) 40%, transparent); }
+.badge.xp[data-variant=outline] { color: var(--xp); border-color: color-mix(in oklab, var(--xp) 55%, transparent); box-shadow: 0 0 8px color-mix(in oklab, var(--xp) 35%, transparent); text-shadow: none; }
+/* XP pops: filled pill in one of three random colours, text colour chosen for contrast */
+[data-xp=blue] { --xp: #0033FF; --xp-ink: var(--mist); }
+[data-xp=red] { --xp: #B60016; --xp-ink: var(--mist); }
+[data-xp=yellow] { --xp: #FFB62E; --xp-ink: var(--onyx); }
+.badge.xp-pop { position: fixed; z-index: 60; pointer-events: none; font-weight: 700; transition: none; /* Basecoat badges transition all properties, which would slide the pop into place */ background: var(--xp); color: var(--xp-ink); border-color: var(--xp); box-shadow: 0 0 10px color-mix(in oklab, var(--xp) 45%, transparent); animation: qpop 1.9s ease-out forwards; }
+@keyframes qpop { 0% { opacity: 0; transform: translateY(0) scale(.6); } 12% { opacity: 1; transform: translateY(calc(var(--rise) * .2)) scale(1.12); } 22% { transform: translateY(calc(var(--rise) * .35)) scale(1); } 78% { opacity: 1; } 100% { opacity: 0; transform: translateY(var(--rise)) scale(1); } }
+@keyframes qfade { 0%, 80% { opacity: 1; } 100% { opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .badge.xp-pop { animation: qfade 1.9s linear forwards; } }
+.alert[data-kind=expect] { border-color: color-mix(in oklab, var(--spring) 55%, transparent); }
+.alert[data-kind=reminder] { border-left: 3px solid var(--spring); background: color-mix(in oklab, var(--spring) 8%, transparent); }
+.alert[data-kind=reminder] > h2 { color: var(--spring); }
+.alert[data-variant=destructive] { background: color-mix(in oklab, var(--destructive) 12%, var(--onyx)); border-color: color-mix(in oklab, var(--destructive) 40%, transparent); }
+.alert[data-kind=lock] { border-color: color-mix(in oklab, var(--spring) 55%, transparent); background: color-mix(in oklab, var(--spring) 10%, transparent); box-shadow: 0 0 10px color-mix(in oklab, var(--spring) 12%, transparent); }
+.alert[data-kind=lock] > h2 { color: var(--spring); }
+/* stepping stones and snake path (flat 2D). Stones are opaque so the path always runs underneath them. */
+#path .track { stroke: #2A2A33; }
+#path .fill { stroke: var(--spring); }
+.stone .btn { font-size: 0; }
+.stone .btn { border: 2px solid #000; }
+/* pulsing dot marks the stone holding the next task to complete (Tailwind animate-ping pattern) */
+.stone .btn { position: relative; overflow: visible; }
+.ping { position: absolute; top: -.3rem; right: -.3rem; display: flex; width: .75rem; height: .75rem; pointer-events: none; }
+.ping-a { position: absolute; inset: 0; border-radius: 9999px; background: var(--spring); opacity: .75; animation: ping 1s cubic-bezier(0, 0, .2, 1) infinite; }
+.ping-b { position: relative; width: 100%; height: 100%; border-radius: 9999px; background: var(--spring); box-shadow: 0 0 0 2px var(--onyx); }
+@keyframes ping { 75%, 100% { transform: scale(2); opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .ping-a { animation: none; opacity: 0; } }
+.stone[data-state=todo] .btn { background: #2A2A33; color: var(--mist); }
+.stone[data-state=todo] .btn:hover { background: color-mix(in oklab, #2A2A33 80%, var(--mist)); }
+.stone[data-state=current] .btn { background: var(--onyx); box-shadow: 0 0 0 2px var(--spring), 0 0 14px color-mix(in oklab, var(--spring) 40%, transparent); }
+.stone[data-state=done] .btn { background: var(--spring); color: var(--onyx); }
+.stone small { color: var(--mist); }
+/* step and complete: pixel-art solid diamond with a dim glow */
+#stat-step, #stat-pct { --c: var(--spring); --ink: var(--onyx); --n: var(--spring); }
+#stat-xp { --c: var(--xp); --ink: var(--onyx); --n: var(--xp); }
+#stat-pct { --c: #0033FF; --ink: var(--mist); --n: #7A95FF; }
+#stat-pct[data-full] { --c: var(--spring); --ink: var(--onyx); --n: var(--spring); }
+.disc { filter: drop-shadow(0 0 10px color-mix(in oklab, var(--c) 70%, transparent)); }
+.pix { background: var(--c); color: var(--ink); }
+.stat-n { color: var(--n); }
+.badge.preview { background: #000; color: #A0A0A8; border-color: #A0A0A8; justify-self: start; }
+#menu { background: var(--onyx); border-color: var(--hairline); }
+#hud, #main .card { border-color: var(--hairline); }
+.brand iconify-icon { color: var(--spring); filter: drop-shadow(0 0 8px color-mix(in oklab, var(--spring) 50%, transparent)); }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header class="brand"><iconify-icon icon="pixelarticons:wand-solid" width="24" height="24" aria-hidden="true"></iconify-icon><span>Tutorial Wizard</span><span class="grow"></span><button type="button" class="btn" data-variant="outline" data-size="sm" id="menu"><iconify-icon icon="pixelarticons:menu" width="24" height="24" aria-hidden="true"></iconify-icon> Menu</button></header>
+  <div class="card" id="hud"><section>
+    <div class="quest" id="quest">
+      <div class="row" id="stats">
+        <span class="badge tag"><iconify-icon icon="pixelarticons:bulletlist" width="14" height="14" aria-hidden="true"></iconify-icon> Active Quest</span>
+        <span class="grow"></span>
+        <div class="stats-group">
+        <div class="stat" id="stat-step" role="img"><span class="disc"><span class="pix"><iconify-icon icon="pixelarticons:flag" width="14" height="14" aria-hidden="true"></iconify-icon></span></span><span class="stat-n"><b id="step-n"></b></span></div>
+        <div class="stat" id="stat-pct" role="img"><span class="disc"><span class="pix"><iconify-icon icon="pixelarticons:map" width="14" height="14" aria-hidden="true"></iconify-icon></span></span><span class="stat-n"><b id="pct-n"></b></span></div>
+        <div class="stat" id="stat-xp" role="img"><span class="disc"><span class="pix"><iconify-icon icon="pixelarticons:sparkles" width="14" height="14" aria-hidden="true"></iconify-icon></span></span><span class="stat-n"><b id="xp"></b></span></div>
+        </div>
+      </div>
+      <h2 id="title"></h2><p class="lab top" id="subtitle-line"><iconify-icon icon="pixelarticons:map" width="24" height="24" aria-hidden="true"></iconify-icon><span id="subtitle"></span></p>
+    </div>
+    <div id="hud-extra">
+    <div id="path" role="progressbar" aria-label="Quest progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"></div></div>
+    <div id="hud-empty" hidden></div>
+  </section></div>
+
+  <main id="main"></main>
+</div>
+
+<dialog id="dlg" class="dialog" aria-labelledby="dlg-title" onclick="if (event.target === this) this.close()">
+  <div>
+    <div class="settings-cards">
+      <div class="card settings-main">
+        <header><h2 id="dlg-title" class="lab"><iconify-icon icon="pixelarticons:menu" width="24" height="24" aria-hidden="true"></iconify-icon> Menu</h2><p>Guides, format help and progress. Everything is saved in this browser only.</p></header>
+        <section>
+          <div class="field"><label class="label lab"><iconify-icon icon="pixelarticons:folder" width="24" height="24" aria-hidden="true"></iconify-icon> Guides</label><div class="row" id="guide-list"></div><div class="row"><button type="button" class="btn" data-variant="outline" data-size="sm" id="deselect"><iconify-icon icon="pixelarticons:close" width="18" height="18" aria-hidden="true"></iconify-icon> Deselect active quest</button><button type="button" class="btn" data-variant="outline" data-size="sm" id="forget"><iconify-icon icon="pixelarticons:trash" width="18" height="18" aria-hidden="true"></iconify-icon> Forget loaded guides</button></div></div>
+          <div class="field"><label class="label lab"><iconify-icon icon="pixelarticons:note" width="24" height="24" aria-hidden="true"></iconify-icon> Writing a new guide (for people and agents)</label>
+            <div class="row"><button type="button" class="btn" data-variant="outline" data-size="sm" id="copy-prompt"><iconify-icon icon="pixelarticons:copy" width="18" height="18" aria-hidden="true"></iconify-icon> Copy agent prompt</button><button type="button" class="btn" data-variant="outline" data-size="sm" id="copy-template"><iconify-icon icon="pixelarticons:copy" width="18" height="18" aria-hidden="true"></iconify-icon> Copy guide template</button></div>
+          </div>
+        </section>
+        <footer><button type="button" class="btn" data-variant="destructive" id="reset"><iconify-icon icon="pixelarticons:reload" width="18" height="18" aria-hidden="true"></iconify-icon> <span>Reset progress</span></button><button type="button" class="btn" data-variant="outline" id="close-menu" onclick="this.closest('dialog').close()"><iconify-icon icon="pixelarticons:close" width="18" height="18" aria-hidden="true"></iconify-icon> Close</button></footer>
+      </div>
+      <div class="card settings-json">
+        <section>
+          <div class="field"><label class="label lab" for="file"><iconify-icon icon="pixelarticons:upload" width="24" height="24" aria-hidden="true"></iconify-icon> Load a guide (JSON file)</label><input class="input" type="file" id="file" accept=".json,application/json"></div>
+          <div class="field grow"><label class="label lab" for="paste"><iconify-icon icon="pixelarticons:note" width="24" height="24" aria-hidden="true"></iconify-icon> Or paste guide JSON</label><textarea class="textarea" id="paste" placeholder="{ &quot;id&quot;: &quot;my-guide&quot;, ... }"></textarea></div>
+          <div class="alert" data-variant="destructive" id="load-errors" hidden><h2>This guide cannot be loaded</h2><section><ul id="load-errors-list"></ul></section></div>
+          <div class="row"><button type="button" class="btn" id="load"><iconify-icon icon="pixelarticons:upload" width="18" height="18" aria-hidden="true"></iconify-icon> Load guide</button><button type="button" class="btn" data-variant="outline" id="export"><iconify-icon icon="pixelarticons:download" width="18" height="18" aria-hidden="true"></iconify-icon> Export current guide</button></div>
+        </section>
+      </div>
+    </div>
+  </div>
+</dialog>
+<ol id="toaster" class="toaster" role="list" aria-label="Notifications"></ol>
+
+<script type="application/json" id="guide-template">{
+ "_doc": "Template for tutorial-wizard.html. Copy this file, change the content, keep the shape. Keys that start with an underscore are ignored by the tool, so you can delete them. All text is PLAIN TEXT: no HTML, no Markdown. Every field not marked REQUIRED is optional.",
+ "id": "todo-api-staging",
+ "_id": "REQUIRED. Lowercase letters, digits and hyphens. Progress is saved per id, so give each guide its own. Changing the id of a guide someone has started resets their progress.",
+ "title": "To-do API quest",
+ "_title": "REQUIRED. Shown in the top bar.",
+ "subtitle": "Staging, manual test",
+ "whereLabel": "Open in Postman",
+ "_whereLabel": "Text shown before the place to click (default: Where). Examples: Open in Postman, Open in your browser, Run in your terminal.",
+ "safetyFooter": "Use a test account only. Never type a password, token or real customer detail into this page.",
+ "ranks": [
+  [
+   0,
+   "Rookie"
+  ],
+  [
+   60,
+   "Tester"
+  ],
+  [
+   120,
+   "Legend"
+  ]
+ ],
+ "_ranks": "[xpNeeded, name] pairs in ascending order. The first must start at 0. Default ranks are used if you leave this out.",
+ "levels": [
+  {
+   "name": "Setup",
+   "badge": "Toolsmith",
+   "icon": "tool-case"
+  },
+  {
+   "name": "Create and read",
+   "badge": "Maker",
+   "icon": "plus"
+  }
+ ],
+ "_levels": "REQUIRED. A step's level is its index in this array, starting at 0. Every level should contain at least one step. Use as many levels as the topic needs (3 to 9 is typical). badge is the reward name. icon is optional and is the NAME of an icon from the pixelarticons set, the only icon library this tool uses, drawn through Iconify (https://icon-sets.iconify.design/pixelarticons/), lowercase with hyphens, never an emoji. Names that are safe to use: tool-case briefcase key lock unlock search plus pencil chart chart-line analytics trash trophy check close menu arrow-right arrow-left fire zap heart shield gamepad star user flag sliders sliders-horizontal copy clipboard terminal mail bell calendar home eye reload undo redo clock sparkles login suitcase box inbox. The tool checks the name when you load the guide. If you leave icon out, the tool picks one automatically. Every other icon in the interface is built in, so never add icon fields anywhere else in the guide.",
+ "steps": [
+  {
+   "id": "what",
+   "level": 0,
+   "title": "What are we testing, and how to stay safe",
+   "why": "One or two sentences on why this step matters. Say what could go wrong for a real user.",
+   "_why": "REQUIRED on every step except the final one.",
+   "safety": "Optional red warning box. Use it for data, credentials and anything that could cause harm.",
+   "bullets": [
+    "Optional list of things to do, one action per line.",
+    "Keep each line short and concrete."
+   ],
+   "checks": [
+    "REQUIRED unless the step is final. Each line is a tick box the learner must tick to unlock Next.",
+    "Write each as something the learner can see, for example: Status was 201."
+   ]
+  },
+  {
+   "id": "create",
+   "level": 1,
+   "title": "Create a to-do",
+   "why": "Creating is the main write path, so any bug here loses user data.",
+   "request": {
+    "where": "To-dos > Create",
+    "method": "POST",
+    "path": "/todos"
+   },
+   "_request": "Optional. where (required inside request) says what to open or click. method (optional) is one of GET, POST, PUT, PATCH, DELETE and is only for API calls: leave it out for browser or other steps. path (optional) is shown as code, for example a URL path or a command, and is free text: placeholders such as {{TODO_ID}} are shown exactly as written. If you have no request at all, use the top-level where string instead. Do not use both on one step: where is only shown when there is no request.",
+   "bodies": [
+    {
+     "label": "Body (already in the request)",
+     "text": "{\n    \"title\": \"qa-test-item\",\n    \"done\": false\n}"
+    }
+   ],
+   "_bodies": "Optional. Each body gets a Copy button. Use only made-up data. This is the one field where angle brackets and braces are fine.",
+   "note": "Optional grey hint under the request, for example: Press Send, then open the Tests tab.",
+   "expect": [
+    "Optional green box: what the learner should see.",
+    "Status 201 Created, with an id in the body."
+   ],
+   "trouble": [
+    "Optional amber box: common failures and the fix.",
+    "401: the token has expired. Log in again."
+   ],
+   "checks": [
+    "Status was 201",
+    "The response has an id",
+    "The title matches what I sent"
+   ]
+  },
+  {
+   "id": "baseline",
+   "level": 1,
+   "title": "Write down the starting count",
+   "why": "Later you will prove the count went up by one, which needs a starting number.",
+   "request": {
+    "where": "To-dos > List",
+    "method": "GET",
+    "path": "/todos"
+   },
+   "capture": {
+    "key": "baseline",
+    "label": "My starting item count"
+   },
+   "_capture": "Optional. Shows a number box the learner fills in. key is a short name (letters, digits and hyphens, starting with a letter) that derive refers to. The number is saved in the browser and is never sent anywhere.",
+   "checks": [
+    "Status was 200",
+    "I noted the count in the box above"
+   ]
+  },
+  {
+   "id": "recount",
+   "level": 1,
+   "boss": true,
+   "title": "BOSS: the count adds up",
+   "why": "A count that disagrees with the list is the kind of bug users notice immediately.",
+   "request": {
+    "where": "To-dos > List",
+    "method": "GET",
+    "path": "/todos"
+   },
+   "derive": {
+    "from": "baseline",
+    "add": 1,
+    "label": "Expected item count now"
+   },
+   "_derive": "Optional. Shows the captured number from plus add. Use add 0 to show the starting value again. from must match the key of a capture on an earlier step, or on this same step. Levels do not matter.",
+   "_boss": "Optional true. Boss steps are worth double XP. Use for one to three of the hardest steps.",
+   "expect": [
+    "The count equals the starting count plus 1."
+   ],
+   "checks": [
+    "The count equals the expected value",
+    "The new item is in the list"
+   ]
+  },
+  {
+   "id": "finish",
+   "level": 1,
+   "title": "Results",
+   "final": true,
+   "why": "Here is how the run went. Copy the summary into the ticket.",
+   "_final": "REQUIRED once, and it must be the last step. It shows the score, badges and a copyable summary. It takes no checks. why is optional here (a short closing line is shown if present)."
+  }
+ ]
+}</script>
+<script type="text/plain" id="agent-prompt">You are writing a guide for Tutorial Wizard, a tool that walks a person through a manual task step by step. Output ONE JSON file. Do not edit tutorial-wizard.html.
+
+Topic: [what the person is learning or testing]
+Audience: [who they are and what they already know]
+Source of truth: [files, tickets or docs to read so the guide is accurate]
+
+Rules:
+1. Read guide-template.json first. Keep its exact shape. Delete the _doc and underscore keys from your output (they are ignored, but they add noise).
+2. All strings are plain text. No HTML and no Markdown. Use British English.
+3. Every step teaches one action. Order steps so each one needs only what came before. Group steps into as many levels as the topic needs (3 to 9 is typical). Mark one to three of the hardest steps as boss: true.
+4. Every non-final step needs "why" (one or two sentences, saying what could go wrong for a real user) and "checks" (2 to 5 tick boxes, each something the learner can SEE, for example "Status was 201").
+5. State exact facts (statuses, field names, paths, limits) taken from the source of truth. Never guess. If you cannot confirm something, say so in the step's "trouble" list ("If you see X, report it, do not guess").
+6. Use "expect" for what success looks like and "trouble" for common failures and fixes.
+7. Never include real people's data, real credentials, tokens, codes, or health details. Use obviously fake values (for example the note "qa-test"). Add a "safety" box on any step that touches data or credentials.
+8. "id" must be unique and use only lowercase letters, digits and hyphens. A capture "key" may use letters, digits and hyphens. The last step must have "final": true and no checks (a short "why" is optional there).
+    Not every step is an API call: for browser or other steps, leave out request.method (and request.path if it adds nothing), or use the plain top-level "where" string. Do not give one step both "request" and "where". Placeholders such as {{ID}} in paths and bodies are free text, shown exactly as written.
+9. Save the file where you were told to. If no place was given, save it as guides/<id>.json.
+10. Validate: open tutorial-wizard.html, choose Menu > Load guide, paste or pick your file. Fix every message it shows until it loads. If you may not open a browser, run JSON.parse on the file to catch syntax errors, check it against the field reference below, and say that it has not been loaded in the tool. Do not guess at limits: the only rules are the ones in the field reference.
+11. Icons: a level's "icon" is optional and is the name of an icon from the pixelarticons set, the only icon library this tool uses, drawn through Iconify (browse https://icon-sets.iconify.design/pixelarticons/), for example "tool-case". Never use emoji or names from other icon sets. If unsure, use one of: tool-case briefcase key lock unlock search plus pencil chart chart-line analytics trash trophy check close menu arrow-right arrow-left fire zap heart shield gamepad star user flag sliders sliders-horizontal copy clipboard terminal mail bell calendar home eye reload undo redo clock sparkles login suitcase box inbox. The tool checks every name when the guide is loaded. Icon is optional: if you leave it out the tool picks one. All other icons in the interface are built in, so never add icon fields anywhere else.
+12. Finish by stating which steps you could not verify against the source.</script>
+
+<script>
+'use strict';
+const $ = (id) => document.getElementById(id);
+
+/* ---------- storage: localStorage only, every call guarded ---------- */
+const P = 'quest-wizard:';
+const store = {
+  get(k, d) { try { const v = localStorage.getItem(P + k); return v === null ? d : JSON.parse(v); } catch (e) { return d; } },
+  set(k, v) { try { localStorage.setItem(P + k, JSON.stringify(v)); } catch (e) { /* storage unavailable */ } },
+  del(k) { try { localStorage.removeItem(P + k); } catch (e) { /* ignore */ } },
+};
+
+/* ---------- validation: messages name the JSON path and the fix ---------- */
+const METHODS = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'];
+const TOP = ['id', 'title', 'subtitle', 'whereLabel', 'safetyFooter', 'ranks', 'levels', 'steps'];
+const STEP = ['id', 'level', 'title', 'why', 'boss', 'final', 'safety', 'request', 'where', 'bullets', 'bodies', 'note', 'capture', 'derive', 'expect', 'trouble', 'checks'];
+const HTML = /<\/?[a-z][^>]*>/i;
+
+function validate(g) {
+  const e = [];
+  const bad = (p, m) => e.push(`${p}: ${m}`);
+  const at = (p, k) => (p ? `${p}.${k}` : k);
+  const unknown = (o, ok, p) => Object.keys(o).filter((k) => !k.startsWith('_') && !ok.includes(k))
+    .forEach((k) => bad(at(p, k), `unknown field. Allowed: ${ok.join(', ')}. Prefix a key with _ to leave a note to yourself`));
+  const str = (o, k, p, req, html) => {
+    if (o[k] === undefined) { if (req) bad(at(p, k), 'is required'); return; }
+    if (typeof o[k] !== 'string' || !o[k].trim()) bad(at(p, k), 'must be a non-empty string');
+    else if (!html && HTML.test(o[k])) bad(at(p, k), 'contains HTML. Use plain text only');
+  };
+  const strs = (o, k, p, req) => {
+    if (o[k] === undefined) { if (req) bad(at(p, k), 'is required'); return; }
+    if (!Array.isArray(o[k]) || !o[k].length) { bad(at(p, k), 'must be a non-empty array of strings'); return; }
+    o[k].forEach((_, n) => str(o[k], n, at(p, k) + '', false));
+  };
+  const obj = (o, k, p) => (o[k] && typeof o[k] === 'object' && !Array.isArray(o[k]) ? true : (bad(at(p, k), 'must be an object'), false));
+
+  if (!g || typeof g !== 'object' || Array.isArray(g)) return ['guide: must be a JSON object'];
+  unknown(g, TOP, '');
+  if (typeof g.id !== 'string' || !/^[a-z0-9]+(-[a-z0-9]+)*$/.test(g.id)) bad('id', 'is required: lowercase letters, digits and single hyphens, for example "my-guide"');
+  str(g, 'title', '', true); str(g, 'subtitle', '', false); str(g, 'whereLabel', '', false); str(g, 'safetyFooter', '', false);
+  if (g.ranks !== undefined) {
+    if (!Array.isArray(g.ranks) || !g.ranks.length || g.ranks[0][0] !== 0 || g.ranks.some((r, n) => !Array.isArray(r) || typeof r[0] !== 'number' || typeof r[1] !== 'string' || (n && r[0] <= g.ranks[n - 1][0]))) bad('ranks', 'must be [[xpNeeded, "name"], ...] in ascending order, starting at 0');
+  }
+  if (!Array.isArray(g.levels) || !g.levels.length) bad('levels', 'is required: a non-empty array of { name, badge }');
+  else g.levels.forEach((l, n) => { const p = `levels[${n}]`; if (obj(g.levels, n, 'levels')) { unknown(l, ['name', 'badge', 'icon'], p); str(l, 'name', p, true); str(l, 'badge', p, true); str(l, 'icon', p, false); if (typeof l.icon === 'string' && !/^[a-z0-9]+(-[a-z0-9]+)*$/.test(l.icon)) bad(`${p}.icon`, `${JSON.stringify(l.icon)} is not a pixelarticons icon name. Use lowercase letters, digits and hyphens, for example "tool-case" (not an emoji). Browse names at https://icon-sets.iconify.design/pixelarticons/`); } });
+  if (!Array.isArray(g.steps) || !g.steps.length) { bad('steps', 'is required: a non-empty array of steps'); return e; }
+
+  const ids = new Set(), caps = new Set(); let finals = 0;
+  g.steps.forEach((s, n) => {
+    const p = `steps[${n}]`;
+    if (!obj(g.steps, n, 'steps')) return;
+    unknown(s, STEP, p);
+    str(s, 'id', p, true);
+    if (typeof s.id === 'string') { if (ids.has(s.id)) bad(`${p}.id`, `"${s.id}" is used twice. Ids must be unique`); ids.add(s.id); }
+    const lv = Array.isArray(g.levels) ? g.levels.length : 0;
+    if (!Number.isInteger(s.level) || s.level < 0 || s.level >= lv) bad(`${p}.level`, `${JSON.stringify(s.level)} is not a level index (0 to ${lv - 1})`);
+    str(s, 'title', p, true);
+    if (s.final) { finals++; if (n !== g.steps.length - 1) bad(`${p}.final`, 'only the last step may be final'); if (s.checks) bad(`${p}.checks`, 'the final step takes no checks'); }
+    else { str(s, 'why', p, true); strs(s, 'checks', p, true); }
+    ['boss', 'final'].forEach((k) => { if (s[k] !== undefined && typeof s[k] !== 'boolean') bad(`${p}.${k}`, 'must be true or false'); });
+    ['safety', 'where', 'note'].forEach((k) => str(s, k, p, false));
+    ['bullets', 'expect', 'trouble'].forEach((k) => strs(s, k, p, false));
+    if (s.request !== undefined && obj(s, 'request', p)) {
+      unknown(s.request, ['where', 'method', 'path'], `${p}.request`);
+      str(s.request, 'where', `${p}.request`, true); str(s.request, 'path', `${p}.request`, false);
+      if (s.request.method !== undefined && !METHODS.includes(s.request.method)) bad(`${p}.request.method`, `must be one of ${METHODS.join(', ')}, or left out for steps that are not an API call`);
+    }
+    if (s.bodies !== undefined) {
+      if (!Array.isArray(s.bodies) || !s.bodies.length) bad(`${p}.bodies`, 'must be a non-empty array of { label, text }');
+      else s.bodies.forEach((b, m) => { const q = `${p}.bodies[${m}]`; if (obj(s.bodies, m, `${p}.bodies`)) { unknown(b, ['label', 'text'], q); str(b, 'label', q, true); str(b, 'text', q, true, true); } });
+    }
+    if (s.capture !== undefined && obj(s, 'capture', p)) {
+      unknown(s.capture, ['key', 'label'], `${p}.capture`); str(s.capture, 'label', `${p}.capture`, true);
+      if (typeof s.capture.key !== 'string' || !/^[a-z][a-z0-9-]*$/i.test(s.capture.key)) bad(`${p}.capture.key`, 'is required: letters, digits and hyphens, starting with a letter, for example "baseline" or "mailbox-start"');
+      else caps.add(s.capture.key);
+    }
+    if (s.derive !== undefined && obj(s, 'derive', p)) {
+      unknown(s.derive, ['from', 'add', 'label'], `${p}.derive`); str(s.derive, 'label', `${p}.derive`, true);
+      if (typeof s.derive.add !== 'number') bad(`${p}.derive.add`, 'must be a number (use 0 to show the captured value itself)');
+      if (!caps.has(s.derive.from)) bad(`${p}.derive.from`, `${JSON.stringify(s.derive.from)} does not match a capture.key on an earlier step`);
+    }
+  });
+  if (finals !== 1) bad('steps', `exactly one step must have "final": true, and it must be last (found ${finals})`);
+  return e;
+}
+window.questValidate = validate;
+
+/* ---------- state ---------- */
+const DEFAULT_RANKS = [[0, 'Rookie'], [0.1, 'Apprentice'], [0.25, 'Sleuth'], [0.5, 'Expert'], [0.8, 'Legend']];
+let guide = null, steps = [], S = null;
+const fresh = () => ({ i: 0, reached: 0, checks: {}, skipped: {}, done: {}, caps: {} }); /* reached: furthest step index got to by moving forward; drives the green fill */
+const save = () => store.set('progress:' + guide.id, S);
+const checked = (s) => S.checks[s.id] || [];
+const allChecked = (s) => !s.checks || s.checks.every((_, n) => checked(s)[n]);
+const real = () => steps.filter((s) => !s.final);
+const maxXp = () => real().reduce((a, s) => a + s.checks.length * (s.boss ? 20 : 10) + (s.boss ? 60 : 20), 0);
+const totalXp = () => real().reduce((a, s) => a + checked(s).filter(Boolean).length * (s.boss ? 20 : 10) + (S.done[s.id] ? (s.boss ? 60 : 20) : 0), 0);
+const ranks = () => guide.ranks || DEFAULT_RANKS.map(([f, n]) => [Math.round(f * maxXp()), n]);
+const rank = () => ranks().reduce((r, [min, name]) => (totalXp() >= min ? name : r), ranks()[0][1]);
+const levelDone = (n) => real().filter((s) => s.level === n).every((s) => S.done[s.id]);
+const status = (s) => (S.done[s.id] ? 'done' : S.skipped[s.id] ? 'skipped' : 'none');
+
+function activate(g) {
+  guide = g; steps = g.steps;
+  const saved = store.get('progress:' + g.id, {});
+  S = Object.assign(fresh(), saved);
+  /* saves from before "reached" existed: infer it from completed or skipped steps, not from where the learner was looking */
+  if (!('reached' in saved)) S.reached = Math.max(0, ...steps.map((s, n) => (S.done[s.id] || S.skipped[s.id] ? n + 1 : 0)));
+  S.reached = Math.max(0, Math.min(steps.length - 1, Number(S.reached) || 0));
+  S.i = Math.max(0, Math.min(steps.length - 1, Number(S.i) || 0));
+  store.set('active', g.id);
+  render();
+}
+
+/* ---------- small DOM helper ---------- */
+const h = (tag, attrs, ...kids) => {
+  const el = document.createElement(tag);
+  Object.entries(attrs || {}).forEach(([k, v]) => {
+    if (v == null || v === false) return;
+    if (k.startsWith('on')) el.addEventListener(k.slice(2), v); else el.setAttribute(k, v === true ? '' : v);
+  });
+  kids.flat(Infinity).forEach((c) => { if (c != null) el.append(c.nodeType ? c : document.createTextNode(c)); });
+  return el;
+};
+/* ---------- icons: pixelarticons through the Iconify web component ---------- */
+const ico = (name, size = 24, cls) => (name ? h('iconify-icon', { icon: 'pixelarticons:' + name, width: size, height: size, class: cls, 'aria-hidden': 'true' }) : null);
+/* Interface icons are assigned by role here, so guides never need to carry them. */
+const UI = {
+  why: 'lightbulb', lock: 'lock', safety: 'warning-diamond', reminder: 'shield', todo: 'list-box', where: 'pointer', code: 'code', note: 'note',
+  capture: 'pencil', derive: 'calculator', expect: 'eye', trouble: 'bug', checks: 'checkbox-on', boss: 'skull', step: 'flag',
+  done: 'check', skipped: 'forward', none: 'circle', summary: 'clipboard', load: 'upload', skip: 'forward', restart: 'undo', xp: 'sparkles',
+  method: { GET: 'download', POST: 'plus', PUT: 'pencil', PATCH: 'pencil', DELETE: 'trash' },
+  li: { todo: 'chevron-right', expect: 'check', trouble: 'square-alert' },
+};
+const levelIcon = (l) => l.icon || 'sparkle'; /* levels without an icon get a sparkle */
+async function missingIcons(g) {
+  const names = [...new Set(g.levels.map((l) => l.icon).filter(Boolean))];
+  if (!names.length) return { missing: [], offline: false };
+  try {
+    const r = await fetch('https://api.iconify.design/pixelarticons.json?icons=' + names.join(','));
+    if (!r.ok) return { missing: [], offline: true };
+    return { missing: (await r.json()).not_found || [], offline: false };
+  } catch (err) { return { missing: [], offline: true }; }
+}
+const btn = (label, attrs, onclick) => h('button', Object.assign({ type: 'button', class: 'btn', onclick }, attrs), label);
+const badge = (text, variant) => h('span', { class: 'badge', 'data-variant': variant }, text);
+const list = (items, kind) => h('ul', { class: 'icons' }, items.map((t) => h('li', {}, ico(UI.li[kind], 12), h('span', {}, t))));
+const box = (variant, title, body, kind) => h('div', { class: 'alert', 'data-variant': variant, 'data-kind': kind }, h('h2', { class: 'lab' }, title), h('section', {}, body));
+const reminder = () => (guide && guide.safetyFooter ? h('footer', { class: 'reminder' }, h('div', { class: 'alert', 'data-kind': 'reminder' }, h('h2', { class: 'lab' }, ico(UI.reminder), 'Reminder'), h('section', {}, guide.safetyFooter))) : null);
+const XP_COLOURS = ['blue', 'red', 'yellow'];
+function xpPop(n, anchor) {
+  const el = h('span', { class: 'badge xp-pop', 'data-xp': XP_COLOURS[Math.floor(Math.random() * XP_COLOURS.length)], role: 'status' }, ico(UI.xp, 12), ` +${n} XP`);
+  document.body.append(el);
+  const all = document.querySelectorAll('.xp-pop');
+  if (all.length > 5) all[0].remove(); /* keep the stack short if someone ticks very fast */
+  const pw = el.offsetWidth, ph = el.offsetHeight, r = anchor && anchor.isConnected ? anchor.getBoundingClientRect() : null;
+  let cx, top, below = false;
+  if (r) {
+    cx = r.left + r.width / 2; top = r.top - 6; /* sits just above the CTA */
+    if (r.top - ph - 6 - 24 < 8) { top = r.bottom + 6; below = true; } /* no room above for the pop plus its 24px rise: sit just below */
+  } else { cx = innerWidth / 2; top = 16; below = true; }
+  /* centring is done by CSS translate, so it stays exact even if the icon inside finishes loading later */
+  el.style.left = Math.max(8 + pw / 2, Math.min(cx, innerWidth - 8 - pw / 2)) + 'px';
+  el.style.top = (below ? Math.min(top, innerHeight - ph - 8) : Math.max(top, ph + 8)) + 'px';
+  el.style.translate = below ? '-50% 0' : '-50% -100%';
+  el.style.setProperty('--rise', below ? '24px' : '-24px');
+  el.addEventListener('animationend', () => el.remove());
+  setTimeout(() => el.remove(), 3000);
+}
+const toast = (title, description, category) => { try { $('toaster').toast({ category: category || 'success', title, description }); } catch (e) { /* toast script not loaded */ } };
+const copy = async (text, el) => {
+  try { await navigator.clipboard.writeText(text); } catch (e) {
+    const t = h('textarea', {}); t.value = text; document.body.append(t); t.select(); try { document.execCommand('copy'); } catch (x) { /* ignore */ } t.remove();
+  }
+  const old = [...el.childNodes]; el.textContent = 'Copied'; setTimeout(() => el.replaceChildren(...old), 1300);
+};
+
+/* ---------- render ---------- */
+const SVGNS = 'http://www.w3.org/2000/svg';
+const svgEl = (n, a) => { const e = document.createElementNS(SVGNS, n); Object.entries(a).forEach(([k, v]) => e.setAttribute(k, v)); return e; };
+const pathState = { fill: 0 };
+/* stones = levels. Every counter and badge uses this, so they always agree with the path */
+const stoneNo = (idx) => (steps[idx].final ? guide.levels.length : steps[idx].level + 1);
+/* shown above the title only while looking at a stone other than the one reached */
+const previewBadge = () => (S.i === S.reached ? null : h('span', { class: 'badge preview', 'data-variant': 'outline' }, 'Previewing Step: ', h('b', {}, stoneNo(S.i))));
+function renderHud() {
+  const done = real().filter((s) => S.done[s.id]).length, pct = Math.round((done / real().length) * 100);
+  $('xp').textContent = `${totalXp()} XP`;
+  $('path').setAttribute('aria-valuenow', pct);
+  const lab = { 'stat-step': `Step ${stoneNo(S.reached)} of ${guide.levels.length}`, 'stat-pct': `${pct}% complete`, 'stat-xp': `${totalXp()} XP` };
+  Object.entries(lab).forEach(([id, v]) => { $(id).setAttribute('aria-label', v); $(id).title = v; });
+  $('step-n').textContent = `${stoneNo(S.reached)} / ${guide.levels.length}`; $('pct-n').textContent = pct + '%';
+  const cur = steps[S.i].level, n = guide.levels.length;
+  const needLevel = steps[S.reached].final ? -1 : steps[S.reached].level; /* the stone holding the next task to complete */
+  pathState.pos = steps[S.reached].level; /* the green fill ends at the furthest step reached by advancing, not where the learner is looking */
+  const box = $('path'), key = guide.id + ':' + n;
+  if (box.dataset.key !== key) { /* build the stones once per guide so their icons never reload */
+    box.dataset.key = key;
+    box.replaceChildren(svgEl('svg', { 'aria-hidden': 'true' }), ...guide.levels.map((l, k) => h('div', { class: 'stone' },
+      btn([h('span', { class: 'ic' }, ico('sparkle', 24), ico(levelIcon(l), 24, 'real')), h('span', { class: 'ping', 'aria-hidden': 'true' }, h('span', { class: 'ping-a' }), h('span', { class: 'ping-b' }))], { 'aria-label': l.name, title: l.name }, () => { S.i = steps.findIndex((s) => s.level === k); save(); render({ toTask: true }); }),
+      h('small', {}, ico('check', 12, 'chk'), h('span', {}, l.name)))));
+  }
+  [...box.querySelectorAll('.stone')].forEach((el, k) => {
+    const state = levelDone(k) ? 'done' : cur === k ? 'current' : 'todo', b = el.querySelector('.btn');
+    el.dataset.state = state;
+    el.querySelector('.ping').hidden = !(k === needLevel && state !== 'done');
+    if (state === 'done') b.removeAttribute('data-variant'); else b.setAttribute('data-variant', 'outline');
+    if (cur === k) b.setAttribute('aria-current', 'step'); else b.removeAttribute('aria-current');
+  });
+  $('stat-pct').toggleAttribute('data-full', pct === 100);
+  layoutPath();
+}
+/* place stones in snake order (rows alternate direction), then draw the track and the green fill through their centres */
+function layoutPath() {
+  const box = $('path'); if (!guide || box.hidden || !box.offsetWidth) return;
+  const stones = [...box.querySelectorAll('.stone')], maxCols = Math.max(2, Math.floor(box.clientWidth / 84)), nRows = Math.ceil(stones.length / maxCols), cols = Math.max(1, Math.ceil(stones.length / nRows)); /* fit the width, then balance the rows */
+  box.style.setProperty('--cols', cols);
+  stones.forEach((s, k) => { const r = Math.floor(k / cols), c = k % cols; s.style.gridRow = r + 1; s.style.gridColumn = (r % 2 ? cols - c : c + 1); });
+  const o = box.getBoundingClientRect(), pts = stones.map((s) => { const r = s.querySelector('.btn').getBoundingClientRect(); return { x: Math.round(r.left - o.left + r.width / 2), y: Math.round(r.top - o.top + r.height / 2) }; });
+  const out = 43, mid = o.width / 2; /* square turn: out past the stone edge, straight down, straight back */
+  const seg = (a, b) => { if (Math.abs(a.y - b.y) < 1) return ` L${b.x} ${b.y}`; const d = a.x > mid ? out : -out; return ` L${a.x + d} ${a.y} L${a.x + d} ${b.y} L${b.x} ${b.y}`; };
+  const dTo = (k) => pts.slice(0, k + 1).reduce((d, p, i) => (i ? d + seg(pts[i - 1], p) : `M${p.x} ${p.y}`), '');
+  const svg = box.querySelector('svg'); if (!pts.length) return;
+  const full = dTo(pts.length - 1), len = (d) => { const e = svgEl('path', { d }); svg.append(e); const l = e.getTotalLength(); e.remove(); return l; };
+  const at = pts.map((_, k) => (k ? len(dTo(k)) : 0)), k0 = Math.min(Math.floor(pathState.pos), pts.length - 1), k1 = Math.min(k0 + 1, pts.length - 1);
+  const fill = at[k0] + (pathState.pos - k0) * (at[k1] - at[k0]);
+  const common = { fill: 'none', 'stroke-width': 8, 'stroke-linecap': 'square', 'stroke-linejoin': 'miter', 'shape-rendering': 'crispEdges' };
+  svg.replaceChildren(svgEl('path', Object.assign({ d: full, class: 'track' }, common)), ...(fill > 0.5 ? [svgEl('path', Object.assign({ d: full, class: 'fill', 'stroke-dasharray': `${fill} ${at[at.length - 1] + 1000}` }, common))] : []));
+  svg.dataset.fill = fill.toFixed(1); svg.dataset.total = at[at.length - 1].toFixed(1);
+}
+new ResizeObserver(() => layoutPath()).observe($('path'));
+
+const METHOD_VARIANT = { GET: 'secondary', POST: null, PUT: 'outline', PATCH: 'outline', DELETE: 'destructive' };
+const where = (s) => (guide.whereLabel || 'Where') + ': ';
+
+function derived(d) {
+  const v = Number(S.caps[d.from]);
+  const label = steps.map((s) => s.capture).filter(Boolean).find((c) => c.key === d.from).label;
+  return Number.isFinite(v) && S.caps[d.from] !== '' && S.caps[d.from] != null ? String(v + d.add) : `${label} ${d.add >= 0 ? '+' : '-'} ${Math.abs(d.add)} (fill in "${label}" earlier)`;
+}
+
+function stepCard(s) {
+  const lv = guide.levels[s.level], parts = [];
+  /* position in the quest: stone (step) and task within that stone, so consecutive cards are easy to tell apart */
+  const inStone = real().filter((x) => x.level === s.level);
+  parts.push(h('p', { class: 'taskpos', id: 'task-pos' }, 'Step: ', h('b', {}, s.level + 1), ', Task: ', h('b', {}, inStone.indexOf(s) + 1), ' of ', h('b', {}, inStone.length)));
+  parts.push(h('div', { class: 'row' }, badge([ico(levelIcon(lv), 12), ` ${lv.name}`], null), s.boss ? [badge([ico(UI.boss, 12), ' Boss fight'], 'destructive'), h('span', { class: 'badge xp', 'data-variant': 'outline' }, ico(UI.xp, 12), ' double XP')] : null));
+  if (s.safety) parts.push(box('destructive', [ico(UI.safety), 'Safety'], s.safety));
+  if (s.request) parts.push(h('div', { class: 'req' }, h('small', { class: 'lab' }, ico(UI.where), where(s) + s.request.where), h('div', { class: 'row' }, s.request.method ? badge([ico(UI.method[s.request.method], 12), ' ' + s.request.method], METHOD_VARIANT[s.request.method]) : null, s.request.path ? h('code', {}, s.request.path) : null)));
+  else if (s.where) parts.push(h('small', { class: 'lab' }, ico(UI.where), where(s) + s.where));
+  if (s.bullets) parts.push(h('div', {}, h('strong', { class: 'lab' }, ico(UI.todo), 'Do this'), list(s.bullets, 'todo')));
+  (s.bodies || []).forEach((b) => {
+    const c = btn([ico('copy'), ' Copy'], { 'data-variant': 'outline', 'data-size': 'sm' }, (ev) => copy(b.text, ev.currentTarget));
+    parts.push(h('div', { class: 'code-block' }, h('header', {}, h('span', { class: 'lab' }, ico(UI.code), b.label), h('div', {}, c)), h('pre', { tabindex: 0 }, h('code', {}, b.text))));
+  });
+  if (s.note) parts.push(h('small', { class: 'lab' }, ico(UI.note, 12), s.note));
+  if (s.capture) {
+    const id = 'cap-' + s.capture.key;
+    parts.push(h('div', { class: 'field' }, h('label', { class: 'label lab', for: id }, ico(UI.capture), s.capture.label),
+      h('input', { class: 'input', type: 'number', min: 0, id, value: S.caps[s.capture.key] ?? '', oninput: (ev) => { S.caps[s.capture.key] = ev.target.value; save(); } })));
+  }
+  if (s.derive) parts.push(h('div', { class: 'row' }, h('strong', { class: 'lab' }, ico(UI.derive), s.derive.label + ':'), badge(derived(s.derive))));
+  if (s.expect) parts.push(box(null, [ico(UI.expect), 'What you should see'], list(s.expect, 'expect'), 'expect'));
+  if (s.trouble) parts.push(box(null, [ico(UI.trouble), 'If it goes wrong'], list(s.trouble, 'trouble'), 'trouble'));
+  const set = h('fieldset', { class: 'fieldset' }, h('legend', { class: 'lab' }, ico(UI.checks), 'Check off what you saw'));
+  nav.checkAll = btn('Check all', { 'data-variant': 'secondary', 'data-size': 'sm' }, (ev) => {
+    const before = checked(s).filter(Boolean).length;
+    S.checks[s.id] = s.checks.map(() => true); save();
+    const gain = (s.checks.length - before) * (s.boss ? 20 : 10);
+    if (gain) xpPop(gain, ev.currentTarget);
+    set.querySelectorAll('input[type=checkbox]').forEach((box) => { box.checked = true; });
+    renderHud(); lock(s);
+  });
+  set.querySelector('legend').append(h('span', { class: 'grow' }), nav.checkAll);
+  s.checks.forEach((t, n) => {
+    const id = `${s.id}-${n}`;
+    const input = h('input', { type: 'checkbox', class: 'input', id, onchange: (ev) => {
+      (S.checks[s.id] = S.checks[s.id] || [])[n] = ev.target.checked; save();
+      if (ev.target.checked) xpPop(s.boss ? 20 : 10, ev.target.closest('.field'));
+      renderHud(); lock(s);
+    } });
+    input.checked = !!checked(s)[n];
+    set.append(h('div', { role: 'group', class: 'field', 'data-orientation': 'horizontal' }, input, h('label', { for: id }, t)));
+  });
+  parts.push(set);
+
+  const isLast = S.i === steps.length - 2;
+  nav.next = btn([isLast ? 'Finish ' : 'Next ', ico('arrow-right', 18)], {}, () => advance(s));
+  nav.lock = h('section', { class: 'lockwrap', hidden: true }, h('div', { class: 'alert', 'data-kind': 'lock', role: 'status' }, h('h2', { class: 'lab' }, ico(UI.lock), 'Tick every box to unlock Next, or skip.')));
+  const footer = h('footer', {}, btn([ico(UI.skip, 18), ' Skip for now'], { 'data-variant': 'ghost' }, () => skip(s)), btn([ico('arrow-left', 18), ' Back'], { 'data-variant': 'outline', disabled: S.i === 0 }, () => go(-1)), nav.next);
+  queueMicrotask(() => lock(s));
+  return h('div', { class: 'card' }, h('header', {}, previewBadge(), h('h2', { id: 'step-title' }, s.title), h('p', { class: 'lab top' }, ico(UI.why), h('span', {}, s.why))), h('section', {}, parts), nav.lock, footer, reminder());
+}
+const nav = {};
+const lock = (s) => { if (nav.checkAll) nav.checkAll.disabled = allChecked(s); if (!nav.next) return; const ok = allChecked(s) || S.done[s.id]; nav.next.disabled = !ok; nav.lock.hidden = ok; };
+
+function summary() {
+  const lines = [`${guide.title}${guide.subtitle ? ' (' + guide.subtitle + ')' : ''}, ${new Date().toLocaleDateString('en-GB')}`,
+    `Completed ${real().filter((s) => S.done[s.id]).length} of ${real().length} steps. XP ${totalXp()}.`, '',
+    ...real().map((s) => `${{ done: '[pass]', skipped: '[skipped]', none: '[not run]' }[status(s)]} ${s.title}`)];
+  const open = real().filter((s) => status(s) !== 'done');
+  if (open.length) lines.push('', 'Not completed: ' + open.map((s) => s.title).join('; '));
+  return lines.concat(['', 'Findings / notes:', '- ']).join('\n');
+}
+
+function finalCard() {
+  const s = steps[S.i], done = real().filter((x) => S.done[x.id]).length;
+  const ta = h('textarea', { class: 'textarea', 'aria-label': 'Summary to copy' }); ta.value = summary();
+  const rows = real().map((x) => h('tr', {}, h('td', {}, x.title), h('td', {}, badge([ico(UI[status(x)], 12), ' ' + { done: 'Done', skipped: 'Skipped', none: 'Not run' }[status(x)]], { done: null, skipped: 'secondary', none: 'outline' }[status(x)]))));
+  return h('div', { class: 'card' },
+    h('header', {}, previewBadge(), h('h2', { id: 'step-title' }, done === real().length ? ['Quest complete ', ico('trophy')] : 'Results so far'), h('p', {}, `${done} of ${real().length} steps completed. Rank: ${rank()}. `, h('span', { class: 'xp' }, `XP: ${totalXp()}.`), ` ${s.why || ''}`)),
+    h('section', {},
+      h('div', { class: 'row' }, guide.levels.map((l, n) => badge([ico(levelIcon(l, n), 12), ` ${l.badge}`, levelDone(n) ? [' ', ico('check', 12)] : null], levelDone(n) ? null : 'outline'))),
+      h('div', { class: 'table-container' }, h('table', { class: 'table' }, h('thead', {}, h('tr', {}, h('th', {}, 'Step'), h('th', {}, 'Result'))), h('tbody', {}, rows))),
+      h('div', { class: 'field' }, h('label', { class: 'label lab' }, ico(UI.summary), 'Summary for the ticket'), ta)),
+    h('footer', {}, btn([ico('copy'), ' Copy summary'], {}, (ev) => copy(ta.value, ev.currentTarget)), btn([ico(UI.restart), ' Back to start'], { 'data-variant': 'outline' }, () => { S.i = 0; save(); render({ toTask: true }); })), reminder());
+}
+
+function emptyCard() {
+  const copyBtn = (label, id, text) => btn([ico('copy'), ' ' + label], { 'data-variant': 'outline' }, (ev) => copy(text(), ev.currentTarget));
+  return h('div', { class: 'empty' },
+    h('header', {}, h('figure', {}, ico('gamepad', 48)), h('h2', {}, 'No guide loaded'),
+      h('p', {}, 'Tutorial Wizard turns a JSON guide into a step-by-step walkthrough. Load a guide to begin. Guides and progress are saved in this browser only.')),
+    h('section', {}, h('div', { class: 'row' },
+      btn([ico(UI.load), ' Load a guide'], {}, () => openMenu()),
+      copyBtn('Copy agent prompt', 'p', () => $('agent-prompt').textContent.trim()),
+      copyBtn('Copy guide template', 't', () => JSON.stringify(JSON.parse($('guide-template').textContent), null, 2)))),
+    h('footer', {}, h('p', {}, 'To make a guide, give the agent prompt and the template to an agent along with your topic. It writes one JSON file, which you load here.')));
+}
+
+function render(opts = {}) {
+  $('hud-extra').hidden = !guide; $('stats').hidden = !guide;
+  $('quest').hidden = !guide; $('title').textContent = guide ? guide.title : ''; $('subtitle').textContent = guide ? guide.subtitle || '' : ''; $('subtitle-line').hidden = !(guide && guide.subtitle);
+  document.title = guide ? guide.title : 'Tutorial Wizard';
+  $('export').disabled = !guide; $('reset').disabled = !guide; $('deselect').disabled = !guide;
+  $('hud-empty').hidden = !!guide; $('hud-empty').replaceChildren(...(guide ? [] : [emptyCard()]));
+  if (!guide) { nav.next = null; $('main').replaceChildren(); return; }
+  renderHud();
+  const s = steps[S.i];
+  nav.next = null;
+  $('main').replaceChildren(s.final ? finalCard() : stepCard(s));
+  /* moving between tasks scrolls to the position line; other renders (and the Results card) go to the top */
+  const behavior = matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', pos = opts.toTask && $('task-pos');
+  if (pos) pos.scrollIntoView({ behavior, block: 'start' }); else scrollTo({ top: 0, behavior });
+}
+const go = (d) => { S.i = Math.max(0, Math.min(steps.length - 1, S.i + d)); if (d > 0) S.reached = Math.max(S.reached, S.i); save(); render({ toTask: true }); };
+function advance(s) {
+  if (!S.done[s.id]) {
+    S.done[s.id] = true; delete S.skipped[s.id];
+    xpPop(s.boss ? 60 : 20, nav.next);
+    if (levelDone(s.level)) toast(`Badge earned: ${guide.levels[s.level].badge}`, guide.levels[s.level].name);
+  }
+  go(1);
+}
+function skip(s) { if (!S.done[s.id]) { S.skipped[s.id] = true; } go(1); }
+
+/* ---------- menu: guides, load, export, reset ---------- */
+const dlg = $('dlg');
+const storedGuides = () => store.get('guides', {});
+const availableGuides = storedGuides;
+const clip = (t, n = 40) => (t.length > n ? t.slice(0, n - 1) + '…' : t);
+function refreshGuideList() {
+  const all = Object.values(availableGuides());
+  $('guide-list').replaceChildren(...(all.length ? all.map((g) =>
+    btn(h('span', {}, clip(g.title)), { 'data-size': 'sm', title: g.title, 'data-variant': guide && g.id === guide.id ? null : 'outline' }, () => { activate(g); dlg.close(); }))
+    : [h('small', {}, 'No guides loaded yet.')]));
+}
+function showErrors(errs) {
+  $('load-errors').hidden = !errs.length;
+  $('load-errors-list').replaceChildren(...errs.map((m) => h('li', {}, m)));
+}
+async function loadText(text) {
+  let g;
+  try { g = JSON.parse(text); } catch (err) { showErrors([`JSON syntax: ${err.message}`]); return; }
+  const errs = validate(g);
+  if (errs.length) { showErrors(errs); return; }
+  const chk = await missingIcons(g);
+  if (chk.missing.length) {
+    showErrors(g.levels.flatMap((l, n) => (chk.missing.includes(l.icon) ? [`levels[${n}].icon: "${l.icon}" is not a pixelarticons icon. Browse names at https://icon-sets.iconify.design/pixelarticons/, or leave icon out`] : [])));
+    return;
+  }
+  if (chk.offline) toast('Icons not checked', 'Could not reach the icon service, so icon names were not verified.', 'info');
+  const all = storedGuides(); all[g.id] = g; store.set('guides', all);
+  showErrors([]); $('paste').value = ''; activate(g); dlg.close(); toast('Guide loaded', g.title);
+}
+const openMenu = () => { refreshGuideList(); showErrors([]); dlg.showModal(); };
+$('menu').addEventListener('click', openMenu);
+$('load').addEventListener('click', () => { if ($('paste').value.trim()) loadText($('paste').value); else showErrors(['Paste guide JSON, or choose a file, first.']); });
+$('file').addEventListener('change', async (ev) => { const f = ev.target.files[0]; if (f) loadText(await f.text()); ev.target.value = ''; });
+$('export').addEventListener('click', () => {
+  const a = h('a', { href: URL.createObjectURL(new Blob([JSON.stringify(guide, null, 2)], { type: 'application/json' })), download: guide.id + '.json' });
+  document.body.append(a); a.click(); a.remove();
+});
+$('deselect').addEventListener('click', () => { store.del('active'); guide = null; steps = []; S = null; render(); refreshGuideList(); toast('Quest deselected', 'Your progress is saved. Pick the guide again to continue.', 'info'); });
+$('forget').addEventListener('click', () => { store.del('guides'); store.del('active'); guide = null; steps = []; S = null; render(); refreshGuideList(); toast('Loaded guides forgotten', 'Saved progress is kept and returns if you load the same guide again.', 'info'); });
+$('copy-prompt').addEventListener('click', (ev) => copy($('agent-prompt').textContent.trim(), ev.currentTarget));
+$('copy-template').addEventListener('click', (ev) => copy(JSON.stringify(JSON.parse($('guide-template').textContent), null, 2), ev.currentTarget));
+let armed;
+$('reset').addEventListener('click', (ev) => {
+  const el = ev.currentTarget;
+  const label = el.querySelector('span');
+  if (!armed) { armed = setTimeout(() => { armed = null; label.textContent = 'Reset progress'; }, 4000); label.textContent = 'Click again to confirm'; return; }
+  clearTimeout(armed); armed = null; label.textContent = 'Reset progress';
+  if (!guide) return; S = fresh(); save(); dlg.close(); render();
+});
+document.addEventListener('keydown', (e) => {
+  if (dlg.open || e.metaKey || e.ctrlKey || e.altKey || ['INPUT', 'TEXTAREA'].includes(document.activeElement.tagName)) return;
+  if (!guide) return;
+  if (e.key === 'ArrowLeft') go(-1);
+  if (e.key === 'ArrowRight' && nav.next && !nav.next.disabled) advance(steps[S.i]);
+});
+
+/* ---------- boot ---------- */
+{
+  store.del('theme'); /* dark only: remove the old theme choice */
+  const stored = storedGuides()[store.get('active', '')];
+  if (stored && !validate(stored).length) activate(stored); else render();
+}
+</script>
+</body>
+</html>
